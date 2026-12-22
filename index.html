@@ -303,6 +303,47 @@ function render(){
 }
 
 /* =================== الشركاء (مشفّر بكلمة سر) =================== */
+
+function clCatRev(l){
+  if(/رصيد اول/.test(l))return null;
+  if(/تحصيل مقدمات/.test(l))return "تحصيل مقدمات 0% (7 سنوات)";
+  if(/فرق تحصيل/.test(l))return "فرق تحصيل أقساط 0%";
+  if(/عائد دائن/.test(l))return "تسوية رصيد عائد دائن";
+  if(/مقدمات تعاقد/.test(l))return "مقدمات التعاقد";
+  if(/اقساط/.test(l)&&/(^|[^\d])0\s*%/.test(l))return "أقساط محصلة بنظام 0%";
+  if(/اقساط/.test(l))return "الأقساط المحصلة";
+  return l.trim();
+}
+function clCatExp(l){
+  if(/مصروفات بكشف/.test(l))return "مصروفات الكشوف";
+  if(/^قيمه\s*10\s*%/.test(l))return "10% شركة زايا من المبيعات";
+  if(/^قيمه\s*1\s*%/.test(l))return "1% من المبيعات السابقة";
+  if(/^نسبه شركه زايا/.test(l))return "نسبة زايا عن العقود السابقة";
+  if(/متبقي مستحق/.test(l))return "متبقي مستحق لشركة زايا";
+  if(/تحصيل مقدمات/.test(l))return "تحصيل مقدمات 0% (7 سنوات)";
+  if(/(^|[^\d])0\s*%/.test(l))return "أقساط 0% (تحصيل وتسوية)";
+  return l.trim();
+}
+function clAll(CL){
+  const add=(m,k,v)=>{m[k]=(m[k]||0)+v};
+  const rev={},exp={};
+  CL.forEach(c=>{
+    (c.proj_g||[]).forEach(g=>g.items.forEach(x=>{
+      if(g.kind==="rev"){const k=clCatRev(x.label);if(k)add(rev,k,x.amount||0);}
+      else add(exp,clCatExp(x.label),x.amount||0);
+    }));
+  });
+  const toG=(kind,o)=>{const items=Object.entries(o).map(([label,amount])=>({label,amount}));return {kind,sub:sum(items,i=>i.amount),items}};
+  const G=[toG("rev",rev),toG("exp",exp)];
+  // أول بند في الإيرادات = رصيد أول المدة (المشروع بدأ من صفر) عشان شكل صندوق التسوية يفضل زي الإكسل
+  G[0].items.unshift({label:"رصيد أول المدة (بداية المشروع)",amount:0});
+  const net=G[0].sub-G[1].sub;
+  const sales=CL.map(c=>{const t=c.sales.find(x=>x.total)||{contracts:0,downs:0,units:0};return {m:c.m,contracts:t.contracts,downs:t.downs,units:t.units}});
+  const zay=CL.map(c=>{const t=(c.zaya||[]).find(x=>x.total);return {m:c.m,amount:t?t.amount:0}});
+  return {G,net,sales,zay,
+    tc:sum(sales,x=>x.contracts),td:sum(sales,x=>x.downs),tu:sum(sales,x=>x.units),tz:sum(zay,x=>x.amount),te:exp["مصروفات الكشوف"]||0};
+}
+
 let P=null,ptab="sum",pstmt="all",pcm=null;
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function renderPartners(V){
@@ -367,6 +408,7 @@ function renderPartners(V){
     if(!CL.length){h+='<div class="card empty">لا توجد بيانات تقفيل بعد</div>';}
     else{
       const real=CL.filter(c=>c.bank&&c.bank.actual);
+      const isAll=pcm==="all";
       const cm=CL.find(c=>c.m===pcm)||(real.length?real[real.length-1]:CL[CL.length-1]);
       const tr=a=>a.find(x=>x.total);
       const numd=(a,k)=>a.map((x,i)=>({...x,i:i+1}));
@@ -392,7 +434,16 @@ function renderPartners(V){
         return b+"</tbody></table></div>";
       };
       const lineT=(items)=>table([["م",r=>r.total?"":r.i],["البيان",r=>esc(r.label)],["المبلغ",r=>fm(r.amount),"n"]],numd(items),r=>r.total?"tot":"");
-      h+=`<div class="bar"><label for="pcm">الشهر:</label><select id="pcm">`+CL.map(c=>`<option value="${c.m}"${c.m===cm.m?" selected":""}>${mname(c.m)}</option>`).join("")+`</select></div>`+
+      if(isAll){
+        const A=clAll(CL);
+        const fitT=(...x)=>table(...x).replace('class="scroll"','class="scroll fit"');
+        h+=`<div class="bar"><label for="pcm">الشهر:</label><select id="pcm"><option value="all"${isAll?" selected":""}>كل الشهور</option>`+CL.map(c=>`<option value="${c.m}"${!isAll&&c.m===cm.m?" selected":""}>${mname(c.m)}</option>`).join("")+`</select></div>`+
+          kpis([["إجمالي التعاقدات – كل الشهور",fmt(A.tc)+" ج.م"],["إجمالي المقدمات",fmt(A.td)+" ج.م"],["عدد الوحدات",fmt(A.tu)],["إجمالي مصروفات الكشوف",fmt(A.te)+" ج.م"],["إجمالي نسبة شركة زايا",fmt(A.tz)+" ج.م"],["صافي حركة المشروع",fmt(A.net)+" ج.م"]])+
+          `<div class="card" style="margin-bottom:12px"><h3>كشف تفصيلي – مشروع هوم – كل الشهور</h3>${fitT([["م",r=>r.total?"":r.i],["الشهر",r=>r.total?"الإجمالي":mname(r.m)],["إجمالي التعاقدات",r=>fmt(r.contracts),"n"],["إجمالي المقدمات",r=>fmt(r.downs),"n"],["عدد الوحدات",r=>fmt(r.units),"n"]],A.sales.map((x,i)=>({...x,i:i+1})).concat([{total:true,contracts:A.tc,downs:A.td,units:A.tu}]),r=>r.total?"tot":"")}</div>
+          <div class="grid" style="grid-template-columns:1fr 1fr"><div class="card">${stBox({proj_g:A.G,proj:[{total:true,amount:A.net}]})}<p class="note">مجموع حركة كل الشهور بدون أرصدة أول المدة، والرصيد = الإيرادات − المصروفات.</p></div>
+          <div class="card"><h3>تسوية نسبة شركة زايا – كل الشهور</h3>${fitT([["م",r=>r.total?"":r.i],["الشهر",r=>r.total?"نسبة شركة زايا":mname(r.m)],["المبلغ",r=>fmt(r.amount),"n"]],A.zay.map((x,i)=>({...x,i:i+1})).concat([{total:true,amount:A.tz}]),r=>r.total?"tot":"")}</div></div>`;
+      } else
+      h+=`<div class="bar"><label for="pcm">الشهر:</label><select id="pcm"><option value="all"${isAll?" selected":""}>كل الشهور</option>`+CL.map(c=>`<option value="${c.m}"${!isAll&&c.m===cm.m?" selected":""}>${mname(c.m)}</option>`).join("")+`</select></div>`+
         kpis([["إجمالي التعاقدات",fmt(st.contracts)+" ج.م"],["إجمالي المقدمات",fmt(st.downs)+" ج.م"],["عدد الوحدات",fmt(st.units)],["رصيد المشروع (الرصيد)",bal?fmt(bal.amount)+" ج.م":"-"],["نسبة شركة زايا",zs?fmt(zs.amount)+" ج.م":"-"],["رصيد البنك",bk.calc!=null?fmt(bk.calc)+" ج.م":"-"]])+
         `<div class="card" style="margin-bottom:12px"><h3>كشف تفصيلي – مشروع هوم – ${mname(cm.m)}</h3>${table([["م",r=>r.total?"":r.i],["البيان",r=>esc(r.label)],["إجمالي التعاقدات",r=>fmt(r.contracts),"n"],["إجمالي المقدمات",r=>fmt(r.downs),"n"],["عدد الوحدات",r=>fmt(r.units),"n"]],numd(cm.sales),r=>r.total?"tot":"")}</div>
          <div class="grid" style="grid-template-columns:1fr 1fr"><div class="card">${stBox(cm)}</div>
