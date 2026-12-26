@@ -225,8 +225,8 @@ def parse_closing(ws):
             b = cur["bank"]
             if label.startswith("اجمالي الايرداد"): b["rev_total"] = amount
             elif label.startswith("اجمالي المصروفات"): b["exp_total"] = amount
-            elif label.startswith("رصيد البنك في") or label.startswith("اجمالي رصيد البنك"): b["actual"] = amount; b["actual_label"] = label
-            elif label.startswith("رصيد البنك"): b["calc"] = amount
+            elif label.startswith("رصيد البنك في") or label.startswith("اجمالي رصيد البنك") or re.match(r"رصيد البنك\s*\d", label): b["actual"] = amount; b["actual_label"] = label
+            elif label.startswith("رصيد البنك") or label.startswith("الرصيد المفروض في البنك"): b["calc"] = amount
             elif label.startswith("الصافي"): b["net"] = amount
             elif sub in ("rev", "exp"): cur[sub].append(dict(label=label, amount=amount))
             else: cur["bank_items"].append(dict(label=label, amount=amount))
